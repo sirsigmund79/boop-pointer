@@ -201,6 +201,7 @@ class Photo:
 class Source:
     name = "source"
     label = "Source"
+    max_wait = 60.0  # longest Retry-After we sit out before giving up (--max-wait)
 
     def __init__(self, session):
         self.session = session
@@ -217,9 +218,13 @@ class Source:
                 wait = float(resp.headers.get("Retry-After", 5))
             except ValueError:
                 wait = 5.0
-            if wait > 60:
+            if wait > self.max_wait:
                 break
-            time.sleep(max(wait, 2.0) * (attempt + 1))
+            if wait > 60:
+                log(f"    ({self.label} asks us to wait {wait:.0f}s; waiting)")
+                time.sleep(wait + 5)
+            else:
+                time.sleep(max(wait, 2.0) * (attempt + 1))
         if resp.status_code in (403, 429):
             raise RateLimited(f"{self.label}: HTTP {resp.status_code} (rate limit or bad key)")
         resp.raise_for_status()
@@ -644,6 +649,8 @@ def cmd_fetch(args) -> None:
         sources.append(Openverse(session))
     if "commons" in wanted:
         sources.append(WikimediaCommons(session))
+    for src in sources:
+        src.max_wait = args.max_wait
     if not sources:
         sys.exit("No usable sources. Set UNSPLASH_ACCESS_KEY and/or PEXELS_API_KEY (env or .env), or use --sources openverse,commons.")
 
@@ -708,6 +715,7 @@ def cmd_fetch(args) -> None:
                     try:
                         img = prepare_image(src.download(photo))
                     except RateLimited as exc:
+                        seen.discard(photo.key)  # not judged yet; try again next run
                         log(f"! {exc}; disabling {src.label} for this run.")
                         src.exhausted = True
                         break
@@ -932,6 +940,8 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--device", default="auto", help="auto|cpu|cuda|mps")
     f.add_argument("--dog-threshold", type=float, default=0.2)
     f.add_argument("--nose-threshold", type=float, default=0.12)
+    f.add_argument("--max-wait", type=float, default=60,
+                   help="sit out HTTP 429 Retry-After delays up to this many seconds (raise on shared/throttled IPs)")
     f.add_argument("--delay", type=float, default=0.0, help="seconds to sleep after each accepted photo")
     f.set_defaults(func=cmd_fetch)
 

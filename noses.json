@@ -24,5 +24,83 @@
     "source": "Flickr",
     "source_url": "https://www.flickr.com/photos/24469639@N00/6627975567",
     "license": "PDM 1.0"
+  },
+  {
+    "id": "openverse_af92ab45fe3e_0",
+    "file": "images/openverse_af92ab45fe3e.webp",
+    "x": 0.5039,
+    "y": 0.3637,
+    "w": 1023,
+    "h": 510,
+    "credit": "claralieu",
+    "credit_url": "https://www.flickr.com/photos/189561381@N07",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/189561381@N07/51978801459",
+    "license": "CC BY 2.0"
+  },
+  {
+    "id": "openverse_af92ab45fe3e_0_flip",
+    "file": "images/openverse_af92ab45fe3e_flip.webp",
+    "x": 0.4961,
+    "y": 0.3637,
+    "w": 1023,
+    "h": 510,
+    "credit": "claralieu",
+    "credit_url": "https://www.flickr.com/photos/189561381@N07",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/189561381@N07/51978801459",
+    "license": "CC BY 2.0"
+  },
+  {
+    "id": "openverse_af92ab45fe3e_1",
+    "file": "images/openverse_af92ab45fe3e.webp",
+    "x": 0.4638,
+    "y": 0.4255,
+    "w": 1023,
+    "h": 510,
+    "credit": "claralieu",
+    "credit_url": "https://www.flickr.com/photos/189561381@N07",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/189561381@N07/51978801459",
+    "license": "CC BY 2.0"
+  },
+  {
+    "id": "openverse_af92ab45fe3e_1_flip",
+    "file": "images/openverse_af92ab45fe3e_flip.webp",
+    "x": 0.5362,
+    "y": 0.4255,
+    "w": 1023,
+    "h": 510,
+    "credit": "claralieu",
+    "credit_url": "https://www.flickr.com/photos/189561381@N07",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/189561381@N07/51978801459",
+    "license": "CC BY 2.0"
+  },
+  {
+    "id": "openverse_0a574ab27b5e_0",
+    "file": "images/openverse_0a574ab27b5e.webp",
+    "x": 0.7725,
+    "y": 0.7261,
+    "w": 1024,
+    "h": 807,
+    "credit": "Boobook48",
+    "credit_url": "https://www.flickr.com/photos/31400835@N03",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/31400835@N03/16483078744",
+    "license": "CC BY-NC-SA 2.0"
+  },
+  {
+    "id": "openverse_0a574ab27b5e_0_flip",
+    "file": "images/openverse_0a574ab27b5e_flip.webp",
+    "x": 0.2275,
+    "y": 0.7261,
+    "w": 1024,
+    "h": 807,
+    "credit": "Boobook48",
+    "credit_url": "https://www.flickr.com/photos/31400835@N03",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/31400835@N03/16483078744",
+    "license": "CC BY-NC-SA 2.0"
   }
 ]
