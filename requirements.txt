@@ -1,0 +1,7 @@
+# Ingestion pipeline (fetch_and_tag.py). The frontend needs none of this.
+requests>=2.31
+Pillow>=10.0
+# Zero-shot object detection (OWLv2). Only needed for `fetch`;
+# `demo`, `report` and `prune` run with Pillow alone.
+transformers>=4.40
+torch>=2.1

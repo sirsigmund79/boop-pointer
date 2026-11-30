@@ -1,0 +1,188 @@
+:root {
+  --bg: #121212;
+  --fg: #eeeae4;
+  --muted: rgba(238, 234, 228, 0.55);
+  --hud-bg: rgba(0, 0, 0, 0.45);
+  --ripple: rgba(255, 255, 255, 0.85);
+
+  /* Pointing finger cursor; hotspot sits on the fingertip. */
+  --cursor-finger: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M11 3a2.5 2.5 0 0 1 5 0v9.5l1-.3a2.3 2.3 0 0 1 2.9 1.4l.1.4 1-.2a2.3 2.3 0 0 1 2.7 1.6l1-.1a2.3 2.3 0 0 1 2.5 2.3V22c0 4.4-3.6 8-8 8h-2.2a8 8 0 0 1-6.4-3.2l-4.9-6.5a2.3 2.3 0 0 1 3.4-3.1L11 18.6z' fill='%23fff' stroke='%23222' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 13 2, pointer;
+  /* Same finger, tilted and shrunk around the fingertip: the "poke". */
+  --cursor-poke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg transform='translate(13.5 1.5) rotate(-12) scale(.88) translate(-13.5 -1.5)'%3E%3Cpath d='M11 3a2.5 2.5 0 0 1 5 0v9.5l1-.3a2.3 2.3 0 0 1 2.9 1.4l.1.4 1-.2a2.3 2.3 0 0 1 2.7 1.6l1-.1a2.3 2.3 0 0 1 2.5 2.3V22c0 4.4-3.6 8-8 8h-2.2a8 8 0 0 1-6.4-3.2l-4.9-6.5a2.3 2.3 0 0 1 3.4-3.1L11 18.6z' fill='%23ffe9e0' stroke='%23222' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 13 2, pointer;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  cursor: var(--cursor-finger);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.stage:active,
+.stage.is-poking {
+  cursor: var(--cursor-poke);
+}
+
+.intro {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  padding: 0 16px;
+  width: 100%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font-size: clamp(16px, 2.2vw, 22px);
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.intro.is-hidden {
+  opacity: 0;
+}
+
+/* Photos are absolutely positioned/sized by app.js (manual "cover" math). */
+.photo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  will-change: transform, opacity;
+  animation: pop 120ms ease-out both;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ripple {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border: 3px solid var(--ripple);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  animation: ripple 420ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.95;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.hud {
+  position: fixed;
+  left: 50%;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 20px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--fg);
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0.7;
+  transition: opacity 150ms ease;
+  cursor: default;
+}
+
+.hud:hover,
+.hud:focus-within {
+  opacity: 1;
+}
+
+.hud-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 1px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.hud-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.hud-credit {
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
+
+.hud-credit[hidden] {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .hud {
+    gap: 8px;
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo {
+    animation-duration: 1ms;
+  }
+  .ripple {
+    animation-duration: 200ms;
+  }
+}

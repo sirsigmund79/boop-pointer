@@ -1,0 +1,7 @@
+.env
+.pipeline_state.json
+*.tmp
+__pycache__/
+.venv/
+venv/
+.DS_Store
