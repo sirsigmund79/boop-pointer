@@ -185,6 +185,8 @@ class Photo:
     credit_url: str
     source_url: str
     track_url: str | None = None  # Unsplash requires pinging download_location
+    license: str = ""  # e.g. "CC BY 2.0" (Openverse)
+    via: str = ""  # display name of the original host, if different from the source
 
     @property
     def key(self) -> str:
@@ -264,6 +266,53 @@ class Unsplash(Source):
             except Exception as exc:  # tracking failure shouldn't kill the run
                 log(f"    (download tracking failed: {exc})")
         return self._get(photo.download_url).content
+
+
+class Openverse(Source):
+    """Creative Commons images (Flickr, Wikimedia Commons) via openverse.org.
+
+    No API key needed for light use. Only licences that allow modification
+    are requested, since the pipeline resizes, crops and flips.
+    """
+
+    name = "openverse"
+    label = "Openverse"
+    API = "https://api.openverse.org/v1"
+    PROVIDERS = {"flickr": "Flickr", "wikimedia": "Wikimedia Commons"}
+
+    def search(self, query: str, page: int) -> list[Photo]:
+        resp = self._get(
+            f"{self.API}/images/",
+            params={
+                "q": query,
+                "page": page,
+                "page_size": 20,  # anonymous maximum
+                "license_type": "modification",
+                "source": ",".join(self.PROVIDERS),
+                "mature": "false",
+            },
+        )
+        out = []
+        for p in resp.json().get("results", []):
+            if not p.get("url"):
+                continue
+            lic = (p.get("license") or "").upper()
+            lic = lic if lic in ("CC0", "PDM") else f"CC {lic}"
+            if p.get("license_version") and lic not in ("CC0",):
+                lic = f"{lic} {p['license_version']}"
+            out.append(
+                Photo(
+                    source=self.name,
+                    pid=p["id"].split("-")[0] + p["id"].split("-")[-1][:4],
+                    download_url=p["url"],
+                    credit=p.get("creator") or "Unknown",
+                    credit_url=p.get("creator_url") or p.get("foreign_landing_url") or "https://openverse.org",
+                    source_url=p.get("foreign_landing_url") or "https://openverse.org",
+                    license=lic,
+                    via=self.PROVIDERS.get(p.get("source", ""), p.get("source", "")),
+                )
+            )
+        return out
 
 
 class Pexels(Source):
@@ -518,8 +567,10 @@ def cmd_fetch(args) -> None:
             sources.append(Pexels(session, key))
         else:
             log("skip Pexels: PEXELS_API_KEY not set")
+    if "openverse" in wanted:
+        sources.append(Openverse(session))
     if not sources:
-        sys.exit("No usable sources. Set UNSPLASH_ACCESS_KEY and/or PEXELS_API_KEY (env or .env).")
+        sys.exit("No usable sources. Set UNSPLASH_ACCESS_KEY and/or PEXELS_API_KEY (env or .env), or use --sources openverse.")
 
     entries: list[dict] = read_json(MANIFEST, [])
     state = read_json(STATE_FILE, {"seen": []})
@@ -588,8 +639,8 @@ def cmd_fetch(args) -> None:
                     except Exception as exc:
                         log(f"  - {photo.key}: download failed ({exc})")
                         continue
-                    if img.width < args.min_width:
-                        log(f"  - {photo.key}: too small ({img.width}px)")
+                    if max(img.size) < args.min_width:
+                        log(f"  - {photo.key}: too small ({img.width}x{img.height})")
                         continue
 
                     noses = detector.detect(img)
@@ -608,9 +659,11 @@ def cmd_fetch(args) -> None:
                     meta = {
                         "credit": photo.credit,
                         "credit_url": photo.credit_url,
-                        "source": src.label,
+                        "source": photo.via or src.label,
                         "source_url": photo.source_url,
                     }
+                    if photo.license:
+                        meta["license"] = photo.license
                     # Replace any stale entries for this image (e.g. re-run after a crash).
                     own = {f"images/{photo.base}.webp", f"images/{photo.base}_flip.webp"}
                     entries[:] = [e for e in entries if e["file"] not in own]
@@ -785,7 +838,8 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd")
 
     f = sub.add_parser("fetch", help="download, detect and tag images (default)")
-    f.add_argument("--sources", default="unsplash,pexels", help="comma list: unsplash,pexels")
+    f.add_argument("--sources", default="unsplash,pexels,openverse",
+                   help="comma list: unsplash,pexels,openverse (Openverse needs no key)")
     f.add_argument("--per-cell", type=int, default=6,
                    help="min entries (flips included) able to reach each 5x5 grid cell")
     f.add_argument("--comfort-zoom", type=float, default=1.6,
@@ -796,7 +850,7 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--max-images", type=int, default=400, help="hard cap on accepted source photos")
     f.add_argument("--max-pages", type=int, default=10, help="max result pages per query per source")
     f.add_argument("--max-noses", type=int, default=8, help="max noses kept per photo")
-    f.add_argument("--min-width", type=int, default=900, help="skip photos narrower than this")
+    f.add_argument("--min-width", type=int, default=900, help="skip photos whose longer side is below this")
     f.add_argument("--query", action="append", help="extra search term (repeatable)")
     f.add_argument("--model", default="google/owlv2-base-patch16-ensemble",
                    help="HF zero-shot detector (e.g. google/owlvit-base-patch32 for speed)")

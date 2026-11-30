@@ -326,7 +326,8 @@
       return;
     }
     const via = entry.source ? ` / ${entry.source}` : '';
-    creditEl.textContent = `Photo: ${entry.credit}${via}`;
+    const lic = entry.license ? ` (${entry.license})` : '';
+    creditEl.textContent = `Photo: ${entry.credit}${via}${lic}`;
     const url = entry.credit_url || entry.source_url;
     if (url) creditEl.href = url;
     else creditEl.removeAttribute('href');
