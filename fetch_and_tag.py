@@ -410,23 +410,82 @@ class NoseDetector:
 # =============================================================================
 # fetch
 # =============================================================================
+# The frontend crops every photo on the fly (zoom + shift) so the nose lands
+# under the click, the way PointerPointer zooms way into its photos. So what
+# matters for coverage isn't where a nose sits in the original photo, but which
+# spots on screen it can be moved to at a comfortable zoom. These helpers
+# mirror layoutFor() in app.js.
+REF_VIEWPORTS = [(1600, 900), (390, 844)]  # desktop landscape, phone portrait
+
+
+def zoom_needed(x: float, y: float, w: int, h: int, vw: int, vh: int, tx: float, ty: float) -> float:
+    """Zoom (relative to cover scale) needed to put nose (x, y) at viewport point (tx, ty)."""
+    cover = max(vw / w, vh / h)
+    nx, ny, cx, cy = x * w, y * h, tx * vw, ty * vh
+    s = cover
+    if nx > 0:
+        s = max(s, cx / nx)
+    if w - nx > 0:
+        s = max(s, (vw - cx) / (w - nx))
+    if ny > 0:
+        s = max(s, cy / ny)
+    if h - ny > 0:
+        s = max(s, (vh - cy) / (h - ny))
+    return s / cover
+
+
+def reach_cells(x: float, y: float, w: int, h: int, comfort_zoom: float) -> set[int]:
+    """Grid cells whose centre this nose can be placed on, on every reference viewport."""
+    cells = set()
+    for row in range(GRID):
+        for col in range(GRID):
+            tx, ty = (col + 0.5) / GRID, (row + 0.5) / GRID
+            if all(zoom_needed(x, y, w, h, vw, vh, tx, ty) <= comfort_zoom for vw, vh in REF_VIEWPORTS):
+                cells.add(row * GRID + col)
+    return cells
+
+
+def reach_counts(entries: list[dict], comfort_zoom: float) -> list[int]:
+    counts = [0] * (GRID * GRID)
+    for e in entries:
+        w, h = e.get("w") or 1600, e.get("h") or 1067
+        for c in reach_cells(e["x"], e["y"], w, h, comfort_zoom):
+            counts[c] += 1
+    return counts
+
+
 @dataclass
 class Balancer:
+    """Counts, per grid cell, how many entries can reach it comfortably.
+
+    A nose is wanted if it (or its mirror) reaches a cell that is still short.
+    Otherwise it's wanted only if it isn't dead-centre and its own cell isn't
+    already crowded (cell_cap), which keeps variety without bloating the set.
+    """
+
     per_cell: int
     cell_cap: int
+    comfort_zoom: float
     counts: list[int] = field(default_factory=lambda: [0] * (GRID * GRID))
+    raw: list[int] = field(default_factory=lambda: [0] * (GRID * GRID))
 
-    def add(self, x: float, y: float) -> None:
+    def _both(self, x: float, y: float, w: int, h: int) -> list[set[int]]:
+        return [reach_cells(x, y, w, h, self.comfort_zoom), reach_cells(1.0 - x, y, w, h, self.comfort_zoom)]
+
+    def add(self, x: float, y: float, w: int, h: int) -> None:
         # Every accepted nose also produces a mirrored entry.
-        self.counts[cell_of(x, y)] += 1
-        self.counts[cell_of(1.0 - x, y)] += 1
+        for cells in self._both(x, y, w, h):
+            for c in cells:
+                self.counts[c] += 1
+        self.raw[cell_of(x, y)] += 1
+        self.raw[cell_of(1.0 - x, y)] += 1
 
-    def wants(self, x: float, y: float) -> bool:
-        a, b = self.counts[cell_of(x, y)], self.counts[cell_of(1.0 - x, y)]
+    def wants(self, x: float, y: float, w: int, h: int) -> bool:
+        if any(self.counts[c] < self.per_cell for cells in self._both(x, y, w, h) for c in cells):
+            return True
         if is_center(x, y):
-            # Dead-centre noses only when their cell is still short.
-            return min(a, b) < self.per_cell
-        return min(a, b) < self.cell_cap
+            return False
+        return min(self.raw[cell_of(x, y)], self.raw[cell_of(1.0 - x, y)]) < self.cell_cap
 
     def done(self) -> bool:
         return min(self.counts) >= self.per_cell
@@ -466,13 +525,14 @@ def cmd_fetch(args) -> None:
     state = read_json(STATE_FILE, {"seen": []})
     seen: set[str] = set(state.get("seen", []))
 
-    balancer = Balancer(per_cell=args.per_cell, cell_cap=args.cell_cap)
+    balancer = Balancer(per_cell=args.per_cell, cell_cap=args.cell_cap, comfort_zoom=args.comfort_zoom)
     for e in entries:
         if not e["id"].endswith("_flip"):
-            balancer.add(e["x"], e["y"])
+            balancer.add(e["x"], e["y"], e.get("w") or 1600, e.get("h") or 1067)
     accepted_images = len({e["file"] for e in entries if not e["file"].endswith("_flip.webp")})
 
     log(f"Starting with {len(entries)} entries from {accepted_images} images.")
+    log("Reachable coverage per cell:")
     log(format_grid(balancer.counts, args.per_cell))
     if balancer.done():
         log("Grid already satisfied. Raise --per-cell to keep going.")
@@ -538,9 +598,9 @@ def cmd_fetch(args) -> None:
                         log(f"  - {photo.key}: no nose found")
                         continue
 
-                    keep = [n for n in noses if balancer.wants(n.x, n.y)]
+                    keep = [n for n in noses if balancer.wants(n.x, n.y, *img.size)]
                     if not keep:
-                        where = "dead-centre" if all(is_center(n.x, n.y) for n in noses) else "saturated cells"
+                        where = "dead-centre" if all(is_center(n.x, n.y) for n in noses) else "well-covered cells"
                         log(f"  - {photo.key}: {len(noses)} nose(s), all in {where}")
                         continue
 
@@ -558,7 +618,7 @@ def cmd_fetch(args) -> None:
                         make_entries(photo.base, "images/", [(n.x, n.y) for n in keep], img.size, meta)
                     )
                     for n in keep:
-                        balancer.add(n.x, n.y)
+                        balancer.add(n.x, n.y, *img.size)
                     accepted_images += 1
                     persist()
                     pts = ", ".join(f"({n.x:.2f},{n.y:.2f})" for n in keep)
@@ -575,7 +635,8 @@ def cmd_fetch(args) -> None:
         persist()
 
     log(f"\nDone: {len(entries)} entries from {accepted_images} images.")
-    log(format_grid(grid_counts(entries), args.per_cell))
+    log(f"Reachable coverage per cell (zoom <= {args.comfort_zoom}):")
+    log(format_grid(reach_counts(entries, args.comfort_zoom), args.per_cell))
     if not balancer.done():
         log(
             f"{balancer.deficient()} cell(s) still under {args.per_cell} (marked !). "
@@ -592,8 +653,10 @@ def cmd_report(args) -> None:
     entries = read_json(path, [])
     files = {e["file"] for e in entries}
     log(f"{path}: {len(entries)} entries, {len(files)} image files")
-    log(f"Grid coverage (rows = top->bottom, ! = under {args.per_cell}):")
-    log(format_grid(grid_counts(entries), args.per_cell))
+    log("Where noses sit in the photos (rows = top->bottom):")
+    log(format_grid(grid_counts(entries)))
+    log(f"\nEntries that can reach each cell at zoom <= {args.comfort_zoom} (! = under {args.per_cell}):")
+    log(format_grid(reach_counts(entries, args.comfort_zoom), args.per_cell))
     missing = [f for f in sorted(files) if not (path.parent / f).is_file()]
     if missing:
         log(f"\n{len(missing)} referenced file(s) missing, e.g. {missing[:3]}")
@@ -717,12 +780,18 @@ def cmd_demo(args) -> None:
 # CLI
 # =============================================================================
 def main(argv: list[str] | None = None) -> None:
+    global MAX_WIDTH
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
 
     f = sub.add_parser("fetch", help="download, detect and tag images (default)")
     f.add_argument("--sources", default="unsplash,pexels", help="comma list: unsplash,pexels")
-    f.add_argument("--per-cell", type=int, default=4, help="min noses per 5x5 grid cell (counting flips)")
+    f.add_argument("--per-cell", type=int, default=6,
+                   help="min entries (flips included) able to reach each 5x5 grid cell")
+    f.add_argument("--comfort-zoom", type=float, default=1.6,
+                   help="zoom past cover that still counts as reaching a cell")
+    f.add_argument("--max-width", type=int, default=MAX_WIDTH,
+                   help="saved image width; larger keeps zoomed crops sharper")
     f.add_argument("--cell-cap", type=int, default=16, help="stop adding noses to a cell past this many")
     f.add_argument("--max-images", type=int, default=400, help="hard cap on accepted source photos")
     f.add_argument("--max-pages", type=int, default=10, help="max result pages per query per source")
@@ -739,7 +808,8 @@ def main(argv: list[str] | None = None) -> None:
 
     r = sub.add_parser("report", help="print grid coverage")
     r.add_argument("--manifest", default=str(MANIFEST))
-    r.add_argument("--per-cell", type=int, default=4)
+    r.add_argument("--per-cell", type=int, default=6)
+    r.add_argument("--comfort-zoom", type=float, default=1.6)
     r.set_defaults(func=cmd_report)
 
     p = sub.add_parser("prune", help="delete images not referenced by noses.json")
@@ -754,6 +824,7 @@ def main(argv: list[str] | None = None) -> None:
     if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
         argv = ["fetch", *argv]
     args = ap.parse_args(argv)
+    MAX_WIDTH = getattr(args, "max_width", MAX_WIDTH)
     args.func(args)
 
 

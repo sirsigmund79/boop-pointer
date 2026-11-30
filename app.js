@@ -10,12 +10,22 @@
   // to the bundled synthetic demo set so the toy still works out of the box.
   const MANIFEST_URLS = ['noses.json', 'demo/noses.json'];
 
-  // How far we may zoom past plain "cover" scale to land the nose exactly
-  // under the cursor (1.0 = never zoom, only crop-shift).
-  const MAX_ZOOM = 1.8;
-  // Score = alignment error (fraction of the viewport diagonal) + ZOOM_PENALTY
-  // per unit of extra zoom. Prefers photos that need little or no zoom.
-  const ZOOM_PENALTY = 0.05;
+  // Every boop is a fresh crop: the photo is zoomed and shifted so the nose
+  // lands under the cursor. Like PointerPointer, we'd rather zoom into a photo
+  // (a little soft) than miss the target, so any photo can serve many spots.
+  // MAX_ZOOM: how far past plain "cover" scale we may go.
+  // MAX_UPSCALE: hard cap on CSS px per source px, so tiny/low-res photos
+  // don't turn into mush (never applied below cover scale).
+  const MAX_ZOOM = 3.2;
+  const MAX_UPSCALE = 3;
+  // Score = alignment error (fraction of the viewport diagonal)
+  //       + ZOOM_PENALTY per unit of zoom past cover
+  //       + BLUR_PENALTY per unit of upscaling past SOFT_UPSCALE.
+  // An exact match always beats a near miss, but between exact matches we
+  // prefer the one showing more of the photo at better sharpness.
+  const ZOOM_PENALTY = 0.03;
+  const SOFT_UPSCALE = 1.5;
+  const BLUR_PENALTY = 0.03;
   // Candidates scoring within this much of the best one are picked at random,
   // so repeated clicks on the same spot show some variety.
   const TIE_WINDOW = 0.012;
@@ -147,7 +157,7 @@
     if (w - nx > 0) s = Math.max(s, (vw - cx) / (w - nx));
     if (ny > 0) s = Math.max(s, cy / ny);
     if (h - ny > 0) s = Math.max(s, (vh - cy) / (h - ny));
-    s = Math.min(s, cover * MAX_ZOOM);
+    s = Math.min(s, Math.max(cover, Math.min(cover * MAX_ZOOM, MAX_UPSCALE)));
 
     const W = w * s;
     const H = h * s;
@@ -155,7 +165,7 @@
     const left = clamp(cx - nx * s, vw - W, 0);
     const top = clamp(cy - ny * s, vh - H, 0);
     const err = Math.hypot(left + nx * s - cx, top + ny * s - cy);
-    return { W, H, left, top, err, zoom: s / cover };
+    return { W, H, left, top, err, zoom: s / cover, upscale: s };
   }
 
   function clamp(v, lo, hi) {
@@ -166,7 +176,10 @@
     const lay = layoutFor(entry, vw, vh, cx, cy);
     let s;
     if (lay) {
-      s = lay.err / diag + ZOOM_PENALTY * (lay.zoom - 1);
+      s =
+        lay.err / diag +
+        ZOOM_PENALTY * (lay.zoom - 1) +
+        BLUR_PENALTY * Math.max(0, lay.upscale - SOFT_UPSCALE);
     } else {
       // Unknown dimensions: fall back to plain normalized distance.
       s = Math.hypot(entry.x - cx / vw, entry.y - cy / vh) * 1.5;
