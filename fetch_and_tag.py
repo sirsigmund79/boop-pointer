@@ -207,7 +207,19 @@ class Source:
         self.exhausted = False
 
     def _get(self, url: str, **kwargs):
-        resp = self.session.get(url, timeout=30, **kwargs)
+        # Short 429s (shared IPs, burst limits) are retried after the delay the
+        # server asks for; long ones mean the quota is spent for now.
+        for attempt in range(6):
+            resp = self.session.get(url, timeout=30, **kwargs)
+            if resp.status_code != 429:
+                break
+            try:
+                wait = float(resp.headers.get("Retry-After", 5))
+            except ValueError:
+                wait = 5.0
+            if wait > 60:
+                break
+            time.sleep(max(wait, 2.0) * (attempt + 1))
         if resp.status_code in (403, 429):
             raise RateLimited(f"{self.label}: HTTP {resp.status_code} (rate limit or bad key)")
         resp.raise_for_status()
@@ -310,6 +322,67 @@ class Openverse(Source):
                     source_url=p.get("foreign_landing_url") or "https://openverse.org",
                     license=lic,
                     via=self.PROVIDERS.get(p.get("source", ""), p.get("source", "")),
+                )
+            )
+        return out
+
+
+class WikimediaCommons(Source):
+    """Freely licensed photos straight from Wikimedia Commons. No API key.
+
+    Commons only accepts free licences (no "no-derivatives"), so every result
+    may be resized, cropped and flipped. Attribution and licence come from the
+    file's extmetadata.
+    """
+
+    name = "commons"
+    label = "Wikimedia Commons"
+    API = "https://commons.wikimedia.org/w/api.php"
+
+    @staticmethod
+    def _plain(html: str) -> str:
+        import html as _html
+        import re
+
+        return _html.unescape(re.sub(r"<[^>]+>", "", html or "")).strip()
+
+    def search(self, query: str, page: int) -> list[Photo]:
+        per = 20
+        resp = self._get(
+            self.API,
+            params={
+                "action": "query",
+                "format": "json",
+                "generator": "search",
+                "gsrsearch": f"{query} filemime:image/jpeg -painting -drawing -illustration -statue",
+                "gsrnamespace": 6,
+                "gsrlimit": per,
+                "gsroffset": (page - 1) * per,
+                "prop": "imageinfo",
+                "iiprop": "url|size|extmetadata",
+                "iiurlwidth": MAX_WIDTH,
+                "iiextmetadatafilter": "Artist|LicenseShortName|Credit",
+            },
+        )
+        pages = (resp.json().get("query") or {}).get("pages") or {}
+        out = []
+        for p in sorted(pages.values(), key=lambda p: p.get("index", 0)):
+            info = (p.get("imageinfo") or [{}])[0]
+            url = info.get("thumburl") or info.get("url")
+            if not url:
+                continue
+            meta = info.get("extmetadata") or {}
+            artist = self._plain((meta.get("Artist") or {}).get("value", "")) or "Unknown"
+            out.append(
+                Photo(
+                    source=self.name,
+                    pid=str(p["pageid"]),
+                    download_url=url,
+                    credit=artist[:80],
+                    credit_url=info.get("descriptionurl") or "https://commons.wikimedia.org",
+                    source_url=info.get("descriptionurl") or "https://commons.wikimedia.org",
+                    license=self._plain((meta.get("LicenseShortName") or {}).get("value", "")),
+                    via=self.label,
                 )
             )
         return out
@@ -569,8 +642,10 @@ def cmd_fetch(args) -> None:
             log("skip Pexels: PEXELS_API_KEY not set")
     if "openverse" in wanted:
         sources.append(Openverse(session))
+    if "commons" in wanted:
+        sources.append(WikimediaCommons(session))
     if not sources:
-        sys.exit("No usable sources. Set UNSPLASH_ACCESS_KEY and/or PEXELS_API_KEY (env or .env), or use --sources openverse.")
+        sys.exit("No usable sources. Set UNSPLASH_ACCESS_KEY and/or PEXELS_API_KEY (env or .env), or use --sources openverse,commons.")
 
     entries: list[dict] = read_json(MANIFEST, [])
     state = read_json(STATE_FILE, {"seen": []})
@@ -838,8 +913,8 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd")
 
     f = sub.add_parser("fetch", help="download, detect and tag images (default)")
-    f.add_argument("--sources", default="unsplash,pexels,openverse",
-                   help="comma list: unsplash,pexels,openverse (Openverse needs no key)")
+    f.add_argument("--sources", default="unsplash,pexels,openverse,commons",
+                   help="comma list: unsplash,pexels,openverse,commons (the last two need no key)")
     f.add_argument("--per-cell", type=int, default=6,
                    help="min entries (flips included) able to reach each 5x5 grid cell")
     f.add_argument("--comfort-zoom", type=float, default=1.6,
