@@ -1,1 +1,28 @@
-[]
+[
+  {
+    "id": "openverse_7422124c0c72_0",
+    "file": "images/openverse_7422124c0c72.webp",
+    "x": 0.3271,
+    "y": 0.6675,
+    "w": 717,
+    "h": 1024,
+    "credit": "whatsthatpicture",
+    "credit_url": "https://www.flickr.com/photos/24469639@N00",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/24469639@N00/6627975567",
+    "license": "PDM 1.0"
+  },
+  {
+    "id": "openverse_7422124c0c72_0_flip",
+    "file": "images/openverse_7422124c0c72_flip.webp",
+    "x": 0.6729,
+    "y": 0.6675,
+    "w": 717,
+    "h": 1024,
+    "credit": "whatsthatpicture",
+    "credit_url": "https://www.flickr.com/photos/24469639@N00",
+    "source": "Flickr",
+    "source_url": "https://www.flickr.com/photos/24469639@N00/6627975567",
+    "license": "PDM 1.0"
+  }
+]
