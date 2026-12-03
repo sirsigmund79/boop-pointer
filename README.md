@@ -2,15 +2,16 @@
 
 Click anywhere and a dog's nose appears right under your finger.
 
-A tiny web toy inspired by PointerPointer. The frontend is plain HTML, CSS and JavaScript with no frameworks, no bundler and no build step. A one-off Python script builds the photo dataset.
+A tiny web toy inspired by PointerPointer. The frontend is plain HTML, CSS and JavaScript with no frameworks, no bundler and no build step. You build the photo set yourself in a local "studio": drop in photos and tap each nose. There's also an optional automatic pipeline.
 
 ```
 index.html  style.css  app.js     <- the whole site
 noses.json                        <- manifest of nose coordinates (built by the script)
 images/                           <- WebP photos + horizontally flipped copies
 demo/                             <- synthetic cartoon dataset, used when noses.json is empty
-fetch_and_tag.py                  <- sourcing + auto-tagging + augmentation pipeline
-tagger.html                       <- manual review / correction tool
+studio.py                         <- local server: upload photos, tap noses, autosave (no AI)
+tagger.html                       <- the tapping interface studio.py serves
+fetch_and_tag.py                  <- optional: automatic photo search + AI nose detection
 ```
 
 ## Run it locally
@@ -24,7 +25,26 @@ python3 -m http.server 8000
 
 While `noses.json` is empty (`[]`), the app falls back to the bundled `demo/` set of cartoon dogs. That way you can try the interaction before you fetch real photos.
 
-## Build the real dataset
+## Add your own photos (no AI)
+
+```bash
+pip install Pillow            # pillow-heif too, if you want to drop in iPhone HEIC files
+python studio.py              # open http://localhost:8000/tagger.html
+```
+
+1. Click **Add photos…** or drag image files onto the page. Each photo is turned upright using its EXIF rotation, shrunk to 1600 px wide and saved as `images/<name>_<hash>.webp`, plus a mirrored `_flip` copy. Uploading the same file twice is ignored.
+2. Click each dog's nose. Drag a dot to adjust it; right-click or double-click a dot to remove it. **Next untagged** (or `N`) jumps to the next photo with no noses.
+3. Type the photographer in **Credit** (and optionally a **Link**). New uploads start with the last credit you typed.
+4. Every change saves to `noses.json` straight away, flipped entries included. **Remove image** deletes the photo files too.
+5. Open http://localhost:8000/ in another tab to play with your photos.
+
+Photos with no noses stay in `images/` but never appear in the game. To tag from your phone, run `python studio.py --lan` and open the "Phone" URL it prints. Anyone on that Wi-Fi can reach it while it runs, so stop it when you're done.
+
+When you're happy, commit and push `images/` and `noses.json` (see Deploy).
+
+Aim for noses all over the frame, not just the middle. The coverage grid under the photo shows which areas are thin. Live cropping can stretch any photo a long way, but a nose near the left edge is what lets a click at the far left look natural.
+
+## Build the dataset automatically (optional)
 
 ### 1. Install
 
@@ -69,7 +89,7 @@ Useful flags:
 
 | flag | default | meaning |
 | --- | --- | --- |
-| `--sources` | `unsplash,pexels` | which APIs to use |
+| `--sources` | `unsplash,pexels,openverse,commons` | which APIs to use |
 | `--per-cell` | `6` | stop once every cell can be reached by this many entries |
 | `--comfort-zoom` | `1.6` | how much zoom past "cover" still counts as reaching a cell |
 | `--cell-cap` | `16` | skip non-centre noses whose own cell already has this many |
@@ -90,13 +110,13 @@ python fetch_and_tag.py demo       # regenerate the synthetic demo/ set (needs P
 
 ### 4. Review (optional but recommended)
 
-Automatic detection is good but not perfect. Open the tagger at http://localhost:8000/tagger.html:
+Automatic detection is good but not perfect. Run `python studio.py` and open http://localhost:8000/tagger.html to fix noses (it saves as you go). With a plain static server instead, the tagger works in memory:
 
 - Click on the photo to add a nose. Drag a dot to move it. Right-click or double-click a dot to delete it.
 - Use ← / → to step through the photos. **Remove image** drops a bad photo.
 - With **Keep `_flip` entries mirrored** checked, the flipped entries are rebuilt from your edits.
 - The coverage grid underneath shows weak cells in red.
-- Click **Download noses.json** and replace the file in the project root. Then run `python fetch_and_tag.py prune` to delete image files you removed.
+- Without the studio, click **Download noses.json** and replace the file in the project root. Then run `python fetch_and_tag.py prune` to delete image files you removed.
 
 `tagger.html?manifest=demo/noses.json` opens a different manifest.
 
@@ -143,8 +163,18 @@ The footer shows a boop counter (saved in `localStorage`), a mute toggle (also r
 
 ## Deploy
 
-The repository root is the site. Push it to GitHub Pages, Cloudflare Pages, Netlify or a Render static site with no build command and the publish directory set to `/`. Commit `noses.json` and `images/`. `fetch_and_tag.py`, `tagger.html` and `demo/` are harmless to deploy, but you can exclude them if you like.
+The repository root is the site. Push it to GitHub Pages, Cloudflare Pages, Netlify or a Render static site with no build command and the publish directory set to `/`.
+
+```bash
+git add images noses.json && git commit -m "Add photos" && git push
+```
+
+On GitHub Pages: Settings → Pages → Deploy from a branch → your branch, `/ (root)`. Your site appears at `https://<user>.github.io/<repo>/` a minute after each push.
+
+The deployed tagger has no studio server behind it, so it can't save. That's harmless: tagging only happens on your machine. `studio.py`, `fetch_and_tag.py`, `tagger.html` and `demo/` can be deployed or excluded as you like.
 
 ## Photo licensing
+
+Only use photos you took or have permission to use, and put the photographer's name in Credit.
 
 Photos from Unsplash and Pexels are free to use under their licences. Both ask for photographer credit, which the footer link provides. Unsplash's API guidelines also require hotlink-style attribution links with UTM parameters and a ping to the download endpoint for each photo used. The script handles both. Set `UNSPLASH_APP_NAME` in `.env` to your app's name.

@@ -20,7 +20,7 @@
     button, label.btn { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px;
              background: var(--panel); color: inherit; cursor: pointer; }
     button:hover, label.btn:hover { border-color: var(--muted); }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary, label.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.danger { color: var(--bad); }
     input[type=file] { display: none; }
     .status { color: var(--muted); margin-left: auto; }
@@ -51,15 +51,27 @@
     table.grid td { width: 34px; height: 26px; text-align: center; border: 1px solid var(--line); }
     .empty { color: var(--muted); padding: 40px; text-align: center; }
     details { color: var(--muted); }
+    .studio-only { display: none !important; }
+    body.studio .studio-only { display: inline-flex !important; }
+    body.studio .no-studio { display: none !important; }
+    .list .n.todo { color: var(--bad); font-weight: 600; }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .meta-row input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
+                      background: var(--panel); color: inherit; min-width: 0; width: 220px; }
+    body.dragging::after { content: 'Drop photos to add them'; position: fixed; inset: 12px; z-index: 9;
+                      display: grid; place-items: center; font-size: 22px; color: #fff; pointer-events: none;
+                      border: 3px dashed #fff; border-radius: 16px; background: rgba(0,0,0,.55); }
   </style>
 </head>
 <body>
   <header>
     <h1>BoopPointer Tagger</h1>
+    <label class="btn primary studio-only">Add photos…<input id="photos" type="file" accept="image/*,.heic,.heif" multiple></label>
+    <button id="nextTodo" class="studio-only" type="button">Next untagged (N)</button>
     <button id="reload" type="button">Reload manifest</button>
-    <label class="btn">Open JSON file…<input id="file" type="file" accept=".json,application/json"></label>
-    <button id="addImage" type="button">Add image…</button>
-    <button id="export" class="primary" type="button">Download noses.json</button>
+    <label class="btn no-studio">Open JSON file…<input id="file" type="file" accept=".json,application/json"></label>
+    <button id="addImage" class="no-studio" type="button">Add image…</button>
+    <button id="export" class="no-studio primary" type="button">Download noses.json</button>
     <span id="status" class="status"></span>
   </header>
 
@@ -71,7 +83,11 @@
         <label><input id="showFlip" type="checkbox"> Show flipped positions</label>
         <button id="clearNoses" type="button">Clear noses</button>
         <button id="removeImage" class="danger" type="button">Remove image</button>
-        <span class="hint">Click to add a nose · drag to move · right-click or double-click to delete · ←/→ to switch</span>
+        <span class="hint">Click to add a nose · drag to move · right-click or double-click to delete · ←/→ to switch<span class="studio-only">&nbsp;· N = next untagged</span></span>
+      </div>
+      <div class="meta-row">
+        <label>Credit <input id="credit" type="text" placeholder="Photographer (shown in the footer)"></label>
+        <label>Link <input id="creditUrl" type="url" placeholder="https://… (optional)"></label>
       </div>
       <div id="canvas" class="canvas"><div class="empty">Load a manifest to start.</div></div>
       <div class="gridwrap">
@@ -81,7 +97,9 @@
         </div>
         <details>
           <summary>Notes</summary>
-          <p>Edits happen in memory. "Download noses.json" saves the result; put it next to index.html.<br>
+          <p class="studio-only">Studio mode: every change is saved to noses.json straight away.
+          Photos are shrunk, rotated upright and saved to images/ with a mirrored copy. Remove image deletes the files too.</p>
+          <p class="no-studio">Edits happen in memory. "Download noses.json" saves the result; put it next to index.html.<br>
           Removing an image drops its entries; run <code>python fetch_and_tag.py prune</code> to delete orphaned files.<br>
           Edit the original image; with mirroring on, its <code>_flip</code> entries are rebuilt as <code>x → 1 − x</code>.</p>
         </details>
@@ -100,14 +118,43 @@
   let order = [];
   let current = null;
   let dirty = false;
+  let studio = false;      // true when served by studio.py: uploads + autosave
+  let saveTimer = 0;
   // Image paths in a manifest are relative to the manifest itself.
   const params = new URLSearchParams(location.search);
   let manifestUrl = params.get('manifest') || 'noses.json';
   const resolve = (file) => new URL(file, new URL(manifestUrl, location.href)).href;
 
   const setStatus = (msg) => { $('status').textContent = msg; };
-  const markDirty = () => { dirty = true; setStatus('Unsaved changes'); };
-  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  const markDirty = () => {
+    dirty = true;
+    if (!studio) { setStatus('Unsaved changes'); return; }
+    setStatus('Saving…');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveToStudio, 300);
+  };
+  const remembered = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const remember = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+
+  async function api(path, opts) {
+    const res = await fetch(path, opts);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    return body;
+  }
+
+  async function saveToStudio() {
+    try {
+      const entries = toEntries();
+      await api('api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entries) });
+      dirty = false;
+      const todo = order.filter((f) => !groups.get(f).noses.length).length;
+      setStatus(`Saved · ${entries.length} entries · ${todo} untagged`);
+    } catch (err) {
+      setStatus(`Save failed: ${err.message}`);
+    }
+  }
+  window.addEventListener('beforeunload', (e) => { if (dirty && !studio) { e.preventDefault(); e.returnValue = ''; } });
 
   function ingest(entries) {
     groups = new Map();
@@ -189,7 +236,11 @@
       item.innerHTML = `<img loading="lazy" alt=""><div class="meta"><div class="name"></div><div class="n"></div></div>`;
       item.querySelector('img').src = resolve(file);
       item.querySelector('.name').textContent = baseName(file);
-      item.querySelector('.n').textContent = `${g.noses.length} nose${g.noses.length === 1 ? '' : 's'}${g.flipFile ? ' · +flip' : ''}`;
+      const n = item.querySelector('.n');
+      n.textContent = g.noses.length
+        ? `${g.noses.length} nose${g.noses.length === 1 ? '' : 's'}${g.flipFile ? ' · +flip' : ''}`
+        : 'untagged';
+      n.classList.toggle('todo', !g.noses.length);
       item.addEventListener('click', () => { current = file; renderList(); renderCanvas(); });
       list.appendChild(item);
     }
@@ -202,10 +253,15 @@
     const wrap = $('canvas');
     wrap.textContent = '';
     if (!current) {
-      wrap.innerHTML = '<div class="empty">No images. Load a manifest or add an image.</div>';
+      wrap.innerHTML = studio
+        ? '<div class="empty">No photos yet. Tap <b>Add photos…</b> or drop image files here.</div>'
+        : '<div class="empty">No images. Load a manifest or add an image.</div>';
+      $('credit').value = $('creditUrl').value = '';
       return;
     }
     const g = groups.get(current);
+    $('credit').value = g.meta.credit || '';
+    $('creditUrl').value = g.meta.credit_url || '';
     const img = document.createElement('img');
     img.src = resolve(current);
     img.alt = baseName(current);
@@ -304,6 +360,7 @@
       const res = await fetch(url, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       ingest(await res.json());
+      if (studio) await mergeStudioImages();
     } catch (err) {
       setStatus(`Could not load ${url}: ${err.message}`);
     }
@@ -341,8 +398,16 @@
     markDirty(); renderCanvas(); renderList(); renderGrid();
   });
 
-  $('removeImage').addEventListener('click', () => {
-    if (!current || !confirm(`Remove ${baseName(current)} and its flip from the manifest?`)) return;
+  $('removeImage').addEventListener('click', async () => {
+    if (!current) return;
+    const msg = studio
+      ? `Delete ${baseName(current)} (and its flip) from images/ and the manifest?`
+      : `Remove ${baseName(current)} and its flip from the manifest?`;
+    if (!confirm(msg)) return;
+    if (studio) {
+      try { await api('api/delete', { method: 'POST', body: JSON.stringify({ file: current }) }); }
+      catch (err) { setStatus(`Delete failed: ${err.message}`); return; }
+    }
     const i = order.indexOf(current);
     groups.delete(current);
     order.splice(i, 1);
@@ -370,12 +435,115 @@
     const i = order.indexOf(current);
     if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') current = order[Math.min(order.length - 1, i + 1)];
     else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') current = order[Math.max(0, i - 1)];
+    else if ((ev.key === 'n' || ev.key === 'N') && studio) { nextTodo(); ev.preventDefault(); return; }
     else return;
     ev.preventDefault();
     renderList(); renderCanvas();
   });
 
-  loadUrl(manifestUrl);
+  // ---- studio mode (served by studio.py) ---------------------------------
+  // Photos in images/ that have no noses yet are not in noses.json, so ask the
+  // server for the folder listing and add them as "untagged".
+  async function mergeStudioImages() {
+    let files;
+    try { files = await api('api/images', { cache: 'no-store' }); }
+    catch (err) { setStatus(`Could not list images: ${err.message}`); return; }
+    for (const im of files) {
+      const g = groups.get(im.file);
+      if (g) {
+        if (!g.flipFile && im.flip) g.flipFile = im.flip;
+        if (!g.w) { g.w = im.w; g.h = im.h; }
+        continue;
+      }
+      groups.set(im.file, { file: im.file, meta: {}, noses: [], flipFile: im.flip, w: im.w, h: im.h });
+      order.push(im.file);
+    }
+    if (!current) current = order[0] || null;
+    renderList(); renderCanvas(); renderGrid();
+    const todo = order.filter((f) => !groups.get(f).noses.length).length;
+    setStatus(`${order.length} photos · ${todo} untagged`);
+  }
+
+  async function upload(fileList) {
+    const files = [...fileList].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
+    if (!files.length) return;
+    const credit = remembered('tagger.credit');
+    const creditUrl = remembered('tagger.creditUrl');
+    let first = null, failed = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      setStatus(`Uploading ${i + 1}/${files.length}: ${f.name}`);
+      try {
+        const r = await api('api/upload', {
+          method: 'POST',
+          headers: { 'X-Filename': encodeURIComponent(f.name), 'Content-Type': 'application/octet-stream' },
+          body: f,
+        });
+        if (!groups.has(r.file)) {
+          const meta = {};
+          if (credit) meta.credit = credit;
+          if (creditUrl) meta.credit_url = creditUrl;
+          groups.set(r.file, { file: r.file, meta, noses: [], flipFile: r.file.replace(/\.webp$/, '_flip.webp'), w: r.w, h: r.h });
+          order.push(r.file);
+        }
+        first = first || r.file;
+      } catch (err) {
+        failed++;
+        console.warn(f.name, err);
+        setStatus(`${f.name}: ${err.message}`);
+      }
+    }
+    if (first) current = first;
+    renderList(); renderCanvas(); renderGrid();
+    const todo = order.filter((f) => !groups.get(f).noses.length).length;
+    setStatus(`Added ${files.length - failed} photo${files.length - failed === 1 ? '' : 's'}`
+      + (failed ? ` · ${failed} failed (see console)` : '') + ` · ${todo} untagged`);
+  }
+
+  function nextTodo() {
+    if (!order.length) return;
+    const start = Math.max(0, order.indexOf(current));
+    for (let k = 1; k <= order.length; k++) {
+      const f = order[(start + k) % order.length];
+      if (!groups.get(f).noses.length) { current = f; renderList(); renderCanvas(); return; }
+    }
+    setStatus('Every photo has at least one nose 🎉');
+  }
+
+  $('photos').addEventListener('change', (ev) => { upload(ev.target.files); ev.target.value = ''; });
+  $('nextTodo').addEventListener('click', nextTodo);
+
+  for (const [id, key, storeKey] of [['credit', 'credit', 'tagger.credit'], ['creditUrl', 'credit_url', 'tagger.creditUrl']]) {
+    $(id).addEventListener('input', () => {
+      if (!current) return;
+      const v = $(id).value.trim();
+      const g = groups.get(current);
+      if (v) g.meta[key] = v; else delete g.meta[key];
+      remember(storeKey, v);   // new uploads start with the last credit you typed
+      if (g.noses.length) markDirty();
+    });
+  }
+
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (e) => { if (studio && e.dataTransfer.types.includes('Files')) { dragDepth++; document.body.classList.add('dragging'); } });
+  window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+  window.addEventListener('dragover', (e) => { if (studio) e.preventDefault(); });
+  window.addEventListener('drop', (e) => {
+    if (!studio) return;
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove('dragging');
+    upload(e.dataTransfer.files);
+  });
+
+  (async () => {
+    if (!params.get('manifest')) {
+      try { studio = !!(await api('api/status', { cache: 'no-store' })).studio; } catch { studio = false; }
+    }
+    document.body.classList.toggle('studio', studio);
+    if (studio) document.title = 'BoopPointer Studio';
+    loadUrl(manifestUrl);
+  })();
 })();
 </script>
 </body>

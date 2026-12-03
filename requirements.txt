@@ -1,4 +1,5 @@
 # Ingestion pipeline (fetch_and_tag.py). The frontend needs none of this.
+# studio.py (upload + tap noses) needs only Pillow; add pillow-heif for iPhone HEIC files.
 requests>=2.31
 Pillow>=10.0
 # Zero-shot object detection (OWLv2). Only needed for `fetch`;
